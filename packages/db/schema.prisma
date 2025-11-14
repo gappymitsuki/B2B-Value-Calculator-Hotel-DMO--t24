@@ -1,0 +1,186 @@
+// Gappy Database Schema
+// B2B Value Calculator v1
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// Partner Models
+// ============================================
+
+model Partner {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  name String
+  type PartnerType
+
+  // Relations
+  valueConfig    PartnerValueConfig?
+  eventLogs      EventLog[]
+  bookingIntents BookingIntent[]
+
+  @@index([type])
+}
+
+enum PartnerType {
+  HOTEL
+  HOSTEL
+  DMO
+  RYOKAN
+  OTHER
+}
+
+// ============================================
+// Partner Value Configuration
+// B2B 価値計算のためのパートナー固有設定
+// ============================================
+
+model PartnerValueConfig {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  partner   Partner @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+  partnerId String  @unique
+
+  // Staff cost parameters (工数削減計算用)
+  staffHourlyCostJpy Int // Staff hourly cost including overhead (スタッフ時給 + 人件費)
+  avgInquiryMinutes  Int // Average minutes spent per inquiry (平均問い合わせ対応時間)
+  deflectionRate     Float // Fraction of sessions replacing staff inquiry (問い合わせ代替率: 0-1)
+
+  // Booking value parameters (予約価値計算用)
+  valuePerBookingIntentJpy    Int // Expected value per booking intent (予約意向あたりの価値)
+  valuePerBookingRedirectJpy  Int // Value per redirect to booking provider (予約サイト誘導の価値)
+  valuePerConfirmedBookingJpy Int // Value per confirmed booking (確定予約の価値)
+
+  // Pricing heuristic (料金設定ヒューリスティック)
+  mrrShareLow  Float // Lower bound of value share for MRR (MRR下限シェア: 0-1)
+  mrrShareHigh Float // Upper bound of value share for MRR (MRR上限シェア: 0-1)
+
+  // Contract potential scoring (契約可能性スコア計算用)
+  valueScalingFactorJpy Int // Scaling factor for value-based score (価値ベーススコアの係数)
+
+  @@index([partnerId])
+}
+
+// ============================================
+// Event Tracking
+// ============================================
+
+model EventLog {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  eventType EventType
+  sessionId String
+
+  // Partner context
+  partner   Partner? @relation(fields: [partnerId], references: [id])
+  partnerId String?
+
+  // Activity context
+  activity   Activity? @relation(fields: [activityId], references: [id])
+  activityId String?
+
+  // Booking context
+  bookingIntent   BookingIntent? @relation(fields: [bookingIntentId], references: [id])
+  bookingIntentId String?
+
+  // Additional data
+  payload Json? // Flexible JSON for event-specific data
+
+  @@index([eventType, partnerId, createdAt])
+  @@index([sessionId])
+  @@index([partnerId, createdAt])
+}
+
+enum EventType {
+  QR_SCAN
+  SESSION_START
+  ACTIVITY_VIEW
+  ACTIVITY_DETAIL_VIEW
+  BOOKING_INTENT_CREATED
+  BOOKING_REDIRECT_PERFORMED
+  BOOKING_CONFIRMED
+  SEARCH_PERFORMED
+  FILTER_APPLIED
+}
+
+// ============================================
+// Activities
+// ============================================
+
+model Activity {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  name        String
+  description String?
+  category    String?
+
+  // Pricing
+  priceJpy       Int?
+  durationMinutes Int?
+
+  // Location
+  prefecture String?
+  city       String?
+  area       String?
+
+  // Relations
+  eventLogs      EventLog[]
+  bookingIntents BookingIntent[]
+
+  @@index([category])
+  @@index([prefecture, city])
+}
+
+// ============================================
+// Booking Intents
+// ============================================
+
+model BookingIntent {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  sessionId String
+
+  // Partner context
+  partner   Partner? @relation(fields: [partnerId], references: [id])
+  partnerId String?
+
+  // Activity context
+  activity   Activity? @relation(fields: [activityId], references: [id])
+  activityId String?
+
+  // Intent details
+  status            BookingIntentStatus @default(CREATED)
+  availableMinutes  Int? // User's available time
+  priceRangeMin     Int?
+  priceRangeMax     Int?
+  bookingProviderUrl String?
+
+  // Relations
+  eventLogs EventLog[]
+
+  @@index([partnerId, createdAt])
+  @@index([sessionId])
+  @@index([status])
+}
+
+enum BookingIntentStatus {
+  CREATED
+  REDIRECTED
+  CONFIRMED
+  ABANDONED
+}
